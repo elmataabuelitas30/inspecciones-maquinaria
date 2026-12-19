@@ -1,3 +1,5 @@
+const express = require('express'); // Vercel detecta este archivo como entrada porque importa express
+void express;
 const { createApp } = require('./src/create-app');
 const app = createApp();
 if (process.env.DEMO_SEED) require('./scripts/seed-demo')();   // solo demos (p. ej. Vercel: disco temporal)
