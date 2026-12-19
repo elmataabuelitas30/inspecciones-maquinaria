@@ -62,17 +62,32 @@ async function route() {
 }
 window.addEventListener('hashchange', () => { if (me && me.role !== 'operador' && !location.pathname.startsWith('/i/')) viewAdmin(); });
 
-function viewLogin() {
-  $app.innerHTML = `<div class="login"><form class="card" id="f" autocomplete="on">
-    <div class="brand" style="color:var(--navy);margin-bottom:1.2rem"><div class="logo">🏭</div><div>Inspección preoperacional<div class="muted small" style="font-weight:500">Gestión de maquinaria industrial</div></div></div>
-    <div class="field"><label for="u">Identificación o n.º de empleado</label><input id="u" name="username" autocomplete="username" inputmode="text" autocapitalize="off" required></div>
-    <div class="field"><label for="p">Contraseña</label><input id="p" name="password" type="password" autocomplete="current-password" required></div>
-    <div id="err"></div>
-    <button class="btn y lg">Ingresar</button></form></div>`;
+async function viewLogin() {
+  let cfg = JSON.parse(localStorage.getItem('cfg') || 'null');
+  try { cfg = await get('/api/config'); localStorage.setItem('cfg', JSON.stringify(cfg)); } catch { /* sin conexión: usa lo guardado */ }
+  cfg ||= { company: 'Gestión de Maquinaria Industrial', support: 'su supervisor o el área de mantenimiento', version: '' };
+  $app.innerHTML = `<main class="login"><form class="card" id="f" autocomplete="on" novalidate aria-labelledby="ttl">
+    <div class="brand" style="color:var(--navy);margin-bottom:1.2rem"><div class="logo" aria-hidden="true">🏭</div><div><div id="ttl">Inspección preoperacional</div><div class="muted small" style="font-weight:500">${esc(cfg.company)}</div></div></div>
+    <p class="small muted" style="margin-top:0">Ingrese con el número de identificación o de empleado que le asignó la empresa y su contraseña.</p>
+    <div class="field"><label for="u">Número de identificación o de empleado</label><input id="u" name="username" autocomplete="username" inputmode="text" autocapitalize="off" spellcheck="false" required aria-describedby="uh"><div id="uh" class="small muted">Use solo uno: el número que figura en su carnet o el que le dio su supervisor.</div></div>
+    <div class="field"><label for="p">Contraseña</label><div class="pw"><input id="p" name="password" type="password" autocomplete="current-password" required><button type="button" class="btn sm ghost" id="show" aria-pressed="false">Mostrar</button></div></div>
+    <div id="err" role="alert" aria-live="assertive"></div>
+    <button class="btn y lg" type="submit">Ingresar</button>
+    <details class="help"><summary>¿No puede ingresar o olvidó su contraseña?</summary>
+     <p>Por seguridad las contraseñas no se recuperan por correo. Pida a quien administra el sistema (<b>${esc(cfg.support)}</b>) que le cree la cuenta o restablezca su contraseña y le entregue una nueva.</p>
+     <p class="small muted">Si está escaneando el código QR de una máquina, al ingresar volverá directamente a su formulario.</p></details>
+    <div class="small muted" style="text-align:center;margin-top:1rem">${esc(cfg.company)}${cfg.version ? ' · v' + esc(cfg.version) : ''}</div></form></main>`;
+  $('#u').focus();
+  $('#show').onclick = (e) => { const p = $('#p'), on = p.type === 'password'; p.type = on ? 'text' : 'password'; e.target.textContent = on ? 'Ocultar' : 'Mostrar'; e.target.setAttribute('aria-pressed', on); };
   $('#f').onsubmit = async (e) => {
-    e.preventDefault(); const btn = $('button', e.target); btn.disabled = true;
-    try { me = await post('/api/auth/login', { employee_id: $('#u').value, password: $('#p').value }); route(); }
-    catch (er) { $('#err').innerHTML = `<div class="alert bad">${esc(er.message)}</div>`; btn.disabled = false; }
+    e.preventDefault(); const btn = $('button[type=submit]', e.target), err = $('#err'); err.innerHTML = '';
+    if (!$('#u').value.trim() || !$('#p').value) { err.innerHTML = '<div class="alert bad">Escriba su identificación y su contraseña.</div>'; return ($('#u').value.trim() ? $('#p') : $('#u')).focus(); }
+    btn.disabled = true; btn.textContent = 'Ingresando…';
+    try { me = await post('/api/auth/login', { employee_id: $('#u').value, password: $('#p').value }); localStorage.setItem('me', JSON.stringify(me)); route(); }
+    catch (er) {
+      err.innerHTML = `<div class="alert bad">${esc(er.network ? 'No hay conexión con el servidor. Revise su internet e intente de nuevo.' : er.message)}<br><span class="small">Revise que escribió bien su número y la contraseña. Si no puede ingresar, pida ayuda a: <b>${esc(cfg.support)}</b>.</span></div>`;
+      btn.disabled = false; btn.textContent = 'Ingresar'; $('#p').select();
+    }
   };
 }
 async function logout() { await post('/api/auth/logout').catch(() => {}); localStorage.removeItem('me'); me = null; history.pushState({}, '', '/'); route(); }
@@ -136,6 +151,7 @@ async function prefetchMachines(force) {
   if (!force && last && Date.now() - last < 12 * 3600e3) return 0;
   const list = await get('/api/operator/prefetch');
   for (const x of list) await store.set('kv', 'info:' + x.token, x.data);
+  await store.set('kv', 'machinelist', list.map((x) => ({ token: x.token, ...x.data.machine })));
   await store.set('kv', 'prefetchAt', Date.now());
   return list.length;
 }
@@ -146,10 +162,12 @@ async function viewOperatorHome() {
   let list;
   try { list = await get('/api/inspections?limit=50'); await store.set('kv', 'mylist:' + me.id, list); }
   catch { list = (await store.get('kv', 'mylist:' + me.id)) || []; }
-  const out = await outboxFor(), pf = await store.get('kv', 'prefetchAt');
+  if (isOnline()) await prefetchMachines(true).catch(() => {});
+  const out = await outboxFor(), pf = await store.get('kv', 'prefetchAt'), ml = (await store.get('kv', 'machinelist')) || [];
   $app.innerHTML = opShell(`<h1>Hola, ${esc(me.name.split(' ')[0])} 👋</h1>
    <div class="card"><b>Para iniciar una inspección:</b><ol style="margin:.5rem 0 0;padding-left:1.2rem"><li>Escanee el código QR pegado en la máquina con la cámara de su celular.</li><li>Revise cada punto, tome fotos si hay fallas y firme.</li></ol>
    <p class="small muted" style="margin:.6rem 0 0">Funciona sin internet: se guarda en el teléfono y se envía sola al volver la señal.</p></div>
+   <div class="section-t">Elegir equipo manualmente</div><div class="card"><label for="pick">Tipo y modelo de equipo</label><select id="pick"><option value="">Seleccione el equipo a inspeccionar…</option>${ml.map((x) => `<option value="${esc(x.token)}">${esc(x.code)} · ${esc(x.type_name)} · ${esc([x.brand, x.model].filter(Boolean).join(' ') || x.name)}${x.status === 'no_apto' ? ' (NO APTO)' : ''}</option>`).join('')}</select><button class="btn y lg mt" id="openpick" disabled>Abrir formulario</button><p class="small muted" style="margin:.5rem 0 0">Úselo si no puede escanear el QR. La lista de verificación depende del tipo de equipo.</p></div>
    ${out.length ? `<div class="section-t">Pendientes de envío (${out.length})</div>${out.map((e) => `<div class="card mt"><div class="flex"><b class="grow">${esc(e.code)}</b>${e.status === 'rejected' ? '<span class="badge b-bad">Rechazada</span>' : '<span class="badge b-warn">Esperando conexión</span>'}</div><div class="muted small">Realizada ${fmtTs(e.createdAt)}</div>${e.status === 'rejected' ? `<div class="alert bad mt">No se pudo enviar: ${esc(e.error)}</div><button class="btn sm ghost" data-disc="${esc(e.uuid)}">Descartar</button>` : ''}</div>`).join('')}${out.some((e) => e.status !== 'rejected') ? '<button class="btn y lg mt" id="syncnow">Enviar ahora</button>' : ''}` : ''}
    <div class="section-t">Uso sin conexión</div>
    <div class="card"><div class="small muted">${pf ? `Equipos guardados en el teléfono: ${fmtTs(pf)}` : 'Aún no se han guardado los equipos en el teléfono.'}</div><button class="btn ghost mt" id="pre">⬇ Guardar equipos para usar sin internet</button></div>
@@ -157,6 +175,8 @@ async function viewOperatorHome() {
    ${list.length ? list.map((i) => `<div class="card mt" data-id="${i.id}" style="cursor:pointer"><div class="flex"><b class="grow">${esc(i.machine_code)} · ${esc(i.machine_name)}</b>${i.has_critical ? '<span class="badge b-bad">Falla de seguridad</span>' : i.has_issues ? '<span class="badge b-warn">Con novedades</span>' : '<span class="badge b-ok">Sin novedades</span>'}</div><div class="muted small">${local(i.created_at)} · Turno ${esc(i.shift)}</div></div>`).join('') : '<p class="muted">Aún no tiene inspecciones registradas.</p>'}`);
   bindOpShell();
   $$('[data-id]').forEach((c) => (c.onclick = () => showInspection(+c.dataset.id)));
+  $('#pick').onchange = (e) => ($('#openpick').disabled = !e.target.value);
+  $('#openpick').onclick = () => { history.pushState({}, '', '/i/' + $('#pick').value); route(); };
   $$('[data-disc]').forEach((b) => (b.onclick = async () => { if (confirm('¿Descartar esta inspección? Se perderá.')) { await store.del('outbox', b.dataset.disc); viewOperatorHome(); } }));
   if ($('#syncnow')) $('#syncnow').onclick = async () => { if (!isOnline()) return toast('Aún no hay conexión.', 'err'); await syncOutbox(); viewOperatorHome(); };
   $('#pre').onclick = guard(async () => { if (!isOnline()) throw new Error('Necesita conexión para guardar los equipos.'); const n = await prefetchMachines(true); toast(`${n} equipos guardados para uso sin internet.`, 'ok'); viewOperatorHome(); });
@@ -201,9 +221,9 @@ async function viewInspect(token) {
      <div class="bad-box" hidden><label>Explique el problema (obligatorio)</label><textarea data-c="${i.id}" placeholder="Qué falla observa, dónde, desde cuándo…"></textarea>
        <div class="photo-btns mt"><label class="btn ghost">📷 Tomar foto<input type="file" accept="image/*" capture="environment" data-p="${i.id}"></label><label class="btn ghost">🖼 Galería<input type="file" accept="image/*" multiple data-p="${i.id}"></label></div>
        <div class="thumbs" id="th${i.id}"></div></div></div>`).join('')}</div>
-   <div class="section-t">3 · Observaciones y fotos generales</div>
+   <div class="section-t">3 · Subir imágenes y observaciones</div>
    <div class="card"><div class="field"><label for="obs">Observaciones generales (opcional)</label><textarea id="obs"></textarea></div>
-    <div class="photo-btns"><label class="btn ghost">📷 Tomar foto<input type="file" accept="image/*" capture="environment" data-p="general"></label><label class="btn ghost">🖼 Galería<input type="file" accept="image/*" multiple data-p="general"></label></div><div class="thumbs" id="thgeneral"></div></div>
+    <label>Imágenes del equipo (opcional)</label><div class="dropzone"><div class="dz-i">📷</div><div><b>Suba fotos del equipo</b><div class="small muted">Tome una foto o elíjala de la galería. Máx. 6, se comprimen solas.</div></div><div class="photo-btns" style="width:100%"><label class="btn y">📷 Tomar foto<input type="file" accept="image/*" capture="environment" data-p="general"></label><label class="btn ghost">🖼 Subir de galería<input type="file" accept="image/*" multiple data-p="general"></label></div></div><div class="thumbs" id="thgeneral"></div></div>
    <div class="section-t">4 · Declaración y firma</div>
    <div class="card"><div class="decl">${esc(info.declaration)}</div>
     <label class="consent"><input type="checkbox" id="acc"> <span>Acepto la declaración anterior</span></label>

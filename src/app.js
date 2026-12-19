@@ -101,6 +101,11 @@ function createApp() {
     next();
   };
   const fails = new Map();
+  app.get('/api/config', (req, res) => res.json({
+    company: process.env.COMPANY_NAME || 'Gestión de Maquinaria Industrial',
+    support: process.env.SUPPORT_CONTACT || 'su supervisor o el área de mantenimiento',
+    version: require('../package.json').version,
+  }));
   app.post('/api/auth/login', (req, res) => {
     const id = str(req.body.employee_id, 60), pw = String(req.body.password || '');
     const key = `${req.ip}|${id.toLowerCase()}`;

@@ -104,3 +104,9 @@ tr.click{cursor:pointer}tr.click:hover td{background:#f6f8fc}
 .bell{position:relative}.nb{background:var(--bad);color:#fff;border-radius:99px;font-size:.7rem;padding:0 .4rem;margin-left:.3rem}
 .side .brand{display:flex}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.dropzone{border:2.5px dashed #9aa3b5;border-radius:var(--r);background:#f8f9fc;padding:1rem;display:flex;flex-wrap:wrap;gap:.8rem;align-items:center;text-align:left}
+.dz-i{font-size:2.2rem}
+:focus-visible{outline:3px solid #1d4ed8;outline-offset:2px}
+input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #1d4ed8;border-color:#1d4ed8}
+.pw{display:flex;gap:.5rem}.pw input{flex:1}
+.help{margin:1rem 0 0;background:#f6f7fa;border-radius:10px;padding:.6rem .8rem}.help summary{cursor:pointer;font-weight:600;color:var(--navy)}
