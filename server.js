@@ -1,4 +1,4 @@
-const { createApp } = require('./src/app');
+const { createApp } = require('./src/create-app');
 const app = createApp();
 if (process.env.DEMO_SEED) require('./scripts/seed-demo')();   // solo demos (p. ej. Vercel: disco temporal)
 if (require.main === module) {

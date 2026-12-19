@@ -6,7 +6,7 @@ process.env.ADMIN_PASSWORD = 'AdminPass123';
 process.env.INCOMPLETE_MIN = '0';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createApp } = require('../src/app');
+const { createApp } = require('../src/create-app');
 const { db } = require('../src/db');
 
 let base;
