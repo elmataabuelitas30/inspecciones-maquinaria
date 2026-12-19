@@ -1,0 +1,4 @@
+.demo-data/
+.demo.*
+data/
+node_modules/
