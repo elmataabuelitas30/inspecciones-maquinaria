@@ -1,0 +1,8 @@
+{
+  "functions": {
+    "server.js": {
+      "includeFiles": "node_modules/@electric-sql/pglite/dist/**",
+      "maxDuration": 30
+    }
+  }
+}
