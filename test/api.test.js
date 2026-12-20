@@ -1,7 +1,7 @@
 // Pruebas de integración end-to-end contra el servidor real y una base de datos temporal.
 const os = require('os'), path = require('path'), fs = require('fs');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'insp-'));
-process.env.DATA_DIR = tmp;
+process.env.DATA_DIR = tmp; process.env.PGLITE_MEMORY = '1';
 process.env.ADMIN_PASSWORD = 'AdminPass123';
 process.env.INCOMPLETE_MIN = '0';
 const test = require('node:test');
@@ -73,8 +73,8 @@ test('admin crea usuarios, tipos y equipos; QR único', async () => {
   assert.equal(png.status, 200); assert.equal(png.ct, 'image/png'); assert.ok(png.body.length > 1000);
   const pdf = await admin.get(`/api/machines/${machine.id}/qr.pdf`);
   assert.equal(pdf.body.subarray(0, 4).toString(), '%PDF');
-  token = db.prepare('SELECT qr_token FROM machines WHERE id=?').get(machine.id).qr_token;
-  const tokens = new Set(db.prepare('SELECT qr_token FROM machines').all().map((r) => r.qr_token));
+  token = (await db.prepare('SELECT qr_token FROM machines WHERE id=?').get(machine.id)).qr_token;
+  const tokens = new Set((await db.prepare('SELECT qr_token FROM machines').all()).map((r) => r.qr_token));
   assert.equal(tokens.size, 10);
 });
 
@@ -110,7 +110,7 @@ test('validaciones: declaración, firma, malo sin foto/comentario, turno, respue
   // Malo con foto pero sin explicación
   const r2 = await f({}, { [items[3].id]: '' });
   assert.equal(r2.status, 400);
-  assert.equal(db.prepare('SELECT COUNT(*) c FROM inspections').get().c, 0);
+  assert.equal((await db.prepare('SELECT COUNT(*) c FROM inspections').get()).c, 0);
 });
 
 test('inspección sin novedades, duplicados e idempotencia', async () => {
@@ -123,7 +123,7 @@ test('inspección sin novedades, duplicados e idempotencia', async () => {
   // mismo operador, misma máquina, mismo turno, mismo día => bloqueado
   const dup = await op1.form('/api/inspections', inspectionForm(token, items, { client_uuid: 'u-2' }));
   assert.equal(dup.status, 409);
-  assert.equal(db.prepare('SELECT COUNT(*) c FROM inspections').get().c, 1);
+  assert.equal((await db.prepare('SELECT COUNT(*) c FROM inspections').get()).c, 1);
   // el horómetro no puede bajar
   const low = await op2.form('/api/inspections', inspectionForm(token, items, { meter: 5 }));
   assert.equal(low.status, 400);
@@ -136,8 +136,8 @@ test('falla de seguridad => NO APTO, novedad automática, fotos asociadas', asyn
   assert.equal(r.body.status, 'no_apto'); assert.equal(r.body.issues, 1);
   const m = (await admin.get(`/api/machines/${machine.id}`)).body;
   assert.equal(m.status, 'no_apto'); assert.equal(m.meter, 130);
-  const photo = db.prepare('SELECT * FROM photos WHERE inspection_id=?').get(r.body.id);
-  assert.equal(photo.machine_id, machine.id); assert.equal(photo.operator_id, db.prepare("SELECT id FROM users WHERE employee_id='E101'").get().id);
+  const photo = (await db.prepare('SELECT * FROM photos WHERE inspection_id=?').get(r.body.id));
+  assert.equal(photo.machine_id, machine.id); assert.equal(photo.operator_id, (await db.prepare("SELECT id FROM users WHERE employee_id='E101'").get()).id);
   assert.ok(m.timeline.some((t) => t.type === 'inspeccion' && t.bads.length === 1));
   assert.ok(m.timeline.some((t) => t.type === 'novedad' && t.critical === 1));
   const full = (await admin.get(`/api/inspections/${r.body.id}`)).body;
@@ -163,7 +163,7 @@ test('flujo de mantenimiento: asignar, reparar, solucionar y habilitar', async (
   assert.equal((await maint.post(`/api/machines/${machine.id}/enable`, { note: 'revisado' })).status, 409);
   // no se puede marcar solucionada sin reparación registrada
   assert.equal((await maint.put(`/api/issues/${issue.id}`, { status: 'solucionado' })).status, 400);
-  const mid = db.prepare("SELECT id FROM users WHERE employee_id='M1'").get().id;
+  const mid = (await db.prepare("SELECT id FROM users WHERE employee_id='M1'").get()).id;
   assert.equal((await maint.put(`/api/issues/${issue.id}`, { assigned_to: mid, status: 'pendiente_revision', note: 'Se revisará hoy' })).status, 200);
   assert.equal((await maint.post(`/api/issues/${issue.id}/repair`, { description: 'Cambio de pastillas y purga' })).status, 201);
   assert.equal((await maint.get(`/api/issues/${issue.id}`)).body.status, 'en_mantenimiento');
@@ -179,24 +179,24 @@ test('flujo de mantenimiento: asignar, reparar, solucionar y habilitar', async (
 });
 
 test('falla no crítica => con novedad, no bloquea', async () => {
-  const t2 = db.prepare('SELECT qr_token FROM machines WHERE code=?').get('MC-002').qr_token;
+  const t2 = (await db.prepare('SELECT qr_token FROM machines WHERE code=?').get('MC-002')).qr_token;
   const lights = items.find((i) => i.label === 'Luces');
   const r = await op1.form('/api/inspections', inspectionForm(t2, items, { meter: 10 }, { [lights.id]: 'Luz trasera quemada' }));
   assert.equal(r.status, 201); assert.equal(r.body.status, 'con_novedad');
 });
 
 test('inmutabilidad: triggers y correcciones administrativas auditadas', async () => {
-  const id = db.prepare('SELECT id FROM inspections LIMIT 1').get().id;
-  assert.throws(() => db.prepare("UPDATE inspections SET observations='alterado' WHERE id=?").run(id), /inmutables/);
-  assert.throws(() => db.prepare('DELETE FROM inspections WHERE id=?').run(id), /no se pueden eliminar/);
-  assert.throws(() => db.prepare("UPDATE inspection_answers SET result='bueno'").run(), /inmutables/);
-  assert.throws(() => db.prepare('DELETE FROM audit_log').run(), /inmutable/);
+  const id = (await db.prepare('SELECT id FROM inspections LIMIT 1').get()).id;
+  await assert.rejects(async () => { await db.prepare("UPDATE inspections SET observations='alterado' WHERE id=?").run(id); }, /inmutables/);
+  await assert.rejects(async () => { await db.prepare('DELETE FROM inspections WHERE id=?').run(id); }, /no se pueden eliminar/);
+  await assert.rejects(async () => { await db.prepare("UPDATE inspection_answers SET result='bueno'").run(); }, /inmutables/);
+  await assert.rejects(async () => { await db.prepare('DELETE FROM audit_log').run(); }, /inmutable/);
   assert.equal((await maint.post(`/api/inspections/${id}/corrections`, { field: 'meter', new_value: '1', reason: 'error de digitación' })).status, 403);
   assert.equal((await admin.post(`/api/inspections/${id}/corrections`, { field: 'meter', new_value: '119', reason: '' })).status, 400);
   assert.equal((await admin.post(`/api/inspections/${id}/corrections`, { field: 'meter', new_value: '119', reason: 'error de digitación del operador' })).status, 201);
   const full = (await admin.get(`/api/inspections/${id}`)).body;
   assert.equal(full.meter, 120); assert.equal(full.corrections.length, 1); assert.equal(full.corrections[0].old_value, '120');
-  assert.ok(db.prepare("SELECT 1 FROM audit_log WHERE action='inspection_correction'").get());
+  assert.ok((await db.prepare("SELECT 1 FROM audit_log WHERE action='inspection_correction'").get()));
 });
 
 test('dashboard, pendientes y exportaciones', async () => {
@@ -211,7 +211,7 @@ test('dashboard, pendientes y exportaciones', async () => {
   assert.equal(wb.getWorksheet('Inspecciones').rowCount, 4); assert.ok(wb.getWorksheet('Detalle').rowCount > 30);
   assert.equal((await admin.get('/api/export/inspections.pdf')).body.subarray(0, 4).toString(), '%PDF');
   assert.equal((await admin.get('/api/export/issues.xlsx')).body.subarray(0, 2).toString(), 'PK');
-  const id = db.prepare('SELECT id FROM inspections ORDER BY id DESC LIMIT 1').get().id;
+  const id = (await db.prepare('SELECT id FROM inspections ORDER BY id DESC LIMIT 1').get()).id;
   const pdf = await admin.get(`/api/inspections/${id}/pdf`);
   assert.equal(pdf.body.subarray(0, 4).toString(), '%PDF');
   assert.equal((await op1.get('/api/export/inspections.xlsx')).status, 403);
@@ -255,11 +255,11 @@ test('alertas: falla crítica, novedad y mantenimiento generan notificaciones', 
 });
 
 test('borradores: formulario abierto y no enviado => incompleta + alerta', async () => {
-  const t3 = db.prepare("SELECT qr_token FROM machines WHERE code='MC-003'").get().qr_token;
+  const t3 = (await db.prepare("SELECT qr_token FROM machines WHERE code='MC-003'").get()).qr_token;
   assert.equal((await op2.post('/api/drafts/start', { token: t3 })).status, 200);
   let s = (await admin.get('/api/supervision')).body;
   assert.ok(s.rows.some((r) => r.machine === 'MC-003' && r.state === 'en_curso' && r.worker === 'Beto Operador'));
-  assert.equal(app.locals.sweepIncomplete(), 1);
+  assert.equal(await app.locals.sweepIncomplete(), 1);
   s = (await admin.get('/api/supervision')).body;
   assert.ok(s.rows.some((r) => r.machine === 'MC-003' && r.state === 'incompleta'));
   assert.ok((await admin.get('/api/notifications')).body.items.some((i) => i.type === 'incompleta'));
@@ -269,21 +269,21 @@ test('borradores: formulario abierto y no enviado => incompleta + alerta', async
 });
 
 test('inspección sin conexión: llega tarde, con fecha del celular y lectura menor sin perder datos', async () => {
-  const t3 = db.prepare("SELECT qr_token FROM machines WHERE code='MC-003'").get().qr_token;
+  const t3 = (await db.prepare("SELECT qr_token FROM machines WHERE code='MC-003'").get()).qr_token;
   const yest = new Date(Date.now() - 864e5);
   const ld = `${yest.getFullYear()}-${String(yest.getMonth() + 1).padStart(2, '0')}-${String(yest.getDate()).padStart(2, '0')}`;
-  const mid = db.prepare("SELECT id FROM machines WHERE code='MC-003'").get().id; await admin.put(`/api/machines/${mid}`, { meter: 300 });
+  const mid = (await db.prepare("SELECT id FROM machines WHERE code='MC-003'").get()).id; await admin.put(`/api/machines/${mid}`, { meter: 300 });
   const f = (over) => op2.form('/api/inspections', inspectionForm(t3, items, { meter: 1, offline: true, local_date: ld, captured_at: yest.toISOString(), client_uuid: 'off-1', ...over }));
   const r = await f();
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  const row = db.prepare('SELECT inspection_date,captured_at,offline FROM inspections WHERE id=?').get(r.body.id);
+  const row = (await db.prepare('SELECT inspection_date,captured_at,offline FROM inspections WHERE id=?').get(r.body.id));
   assert.equal(row.inspection_date, ld); assert.equal(row.offline, 1); assert.ok(row.captured_at);
-  assert.equal(db.prepare("SELECT meter FROM machines WHERE code='MC-003'").get().meter, 300); // no retrocede
+  assert.equal((await db.prepare("SELECT meter FROM machines WHERE code='MC-003'").get()).meter, 300); // no retrocede
   assert.equal((await f()).body.duplicate, true); // reenvío tras reconexión no duplica
   // una fecha absurda se ignora (usa la del servidor)
   const r2 = await op1.form('/api/inspections', inspectionForm(t3, items, { meter: 999, local_date: '1999-01-01', client_uuid: 'off-2' }));
   assert.equal(r2.status, 201);
-  assert.notEqual(db.prepare('SELECT inspection_date d FROM inspections WHERE id=?').get(r2.body.id).d, '1999-01-01');
+  assert.notEqual((await db.prepare('SELECT inspection_date d FROM inspections WHERE id=?').get(r2.body.id)).d, '1999-01-01');
 });
 
 test('trabajadores: historial individual, máquinas inspeccionadas y supervisión del día', async () => {
@@ -302,5 +302,6 @@ test('precarga para uso sin conexión: solo con sesión, sin tokens ajenos al si
   assert.equal((await anon.get('/api/operator/prefetch')).status, 401);
   const p = (await op1.get('/api/operator/prefetch')).body;
   assert.ok(p.length >= 10); assert.equal(p[0].data.items.length > 0, true);
-  assert.equal(p.find((x) => x.token === db.prepare("SELECT qr_token FROM machines WHERE code='MC-001'").get().qr_token).data.machine.code, 'MC-001');
+  const t1 = (await db.prepare("SELECT qr_token FROM machines WHERE code='MC-001'").get()).qr_token;
+  assert.equal(p.find((x) => x.token === t1).data.machine.code, 'MC-001');
 });

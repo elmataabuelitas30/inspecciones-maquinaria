@@ -5,7 +5,8 @@ Plataforma web (móvil + panel administrativo) para reemplazar los formatos de p
 ## Arquitectura
 
 ```
-Celular / PC ──HTTPS──► Express (Node 22+)  ──►  SQLite (data/app.db)   tablas relacionales + triggers de inmutabilidad
+Celular / PC ──HTTPS──► Express (Node 22+)  ──►  PostgreSQL (Supabase)  tablas relacionales + triggers de inmutabilidad
+                                      └─► Supabase Storage (fotografías)
   SPA (HTML+JS)          src/app.js                data/uploads/          fotos y firmas (acceso solo con sesión)
   /i/<token>  operador   API REST /api/*
   #/panel     staff      JWT en cookie httpOnly · bcrypt · roles
@@ -50,8 +51,24 @@ npm test
 ```
 14 pruebas de integración contra el servidor real con base de datos temporal: auth, roles, validaciones, QR, duplicados, falla de seguridad → NO APTO, flujo de mantenimiento, inmutabilidad, correcciones, dashboard, Excel/PDF, subida de archivos.
 
-## Escalabilidad / Supabase
-El esquema es estándar SQL (FK, CHECK, índices) y la capa de datos está concentrada en `src/db.js`/`src/app.js`; migrar a PostgreSQL/Supabase implica cambiar el driver y mover `data/uploads` a Storage. SQLite en modo WAL es suficiente para decenas/cientos de máquinas en un solo servidor.
+## Producción con Supabase + Vercel
+La app usa **PostgreSQL** y guarda las fotografías en **Supabase Storage**. Sin configuración usa un PostgreSQL embebido (PGlite) en `DATA_DIR/pgdata` y las fotos en disco, ideal para desarrollo y pruebas.
+
+1. En Supabase crea un proyecto y copia: la cadena de conexión (*Project Settings → Database → Connection string → Transaction pooler*), la URL del proyecto y la *service role key* (*Settings → API*).
+2. Variables de entorno (Vercel → Settings → Environment Variables):
+
+| Variable | Valor |
+|---|---|
+| `DATABASE_URL` | cadena de conexión de Supabase (pooler, puerto 6543) |
+| `SUPABASE_URL` | `https://xxxx.supabase.co` |
+| `SUPABASE_SERVICE_ROLE_KEY` | clave *service role* (secreta, nunca en el código) |
+| `SUPABASE_BUCKET` | opcional, por defecto `inspecciones` (se crea privado automáticamente) |
+| `ADMIN_PASSWORD` | contraseña inicial del administrador |
+| `COMPANY_NAME`, `SUPPORT_CONTACT` | nombre de la empresa y contacto de soporte |
+| `JWT_SECRET` | opcional; si falta se genera y se guarda en la base de datos |
+
+3. Al primer arranque se crean tablas, triggers de inmutabilidad y el administrador. No hace falta ejecutar migraciones a mano.
+4. Límite de Vercel: el cuerpo de una petición no puede superar ~4,5 MB; las fotos se comprimen en el celular (1280 px) para quedar muy por debajo.
 
 ## Supervisión, alertas y trabajadores
 - **Supervisión** (`#/supervision`): tabla Trabajador · Equipo · Fecha · Estado (Completada / Con novedades / Falla crítica / Pendiente / Incompleta / En curso), quién usa cada máquina y estado de cada trabajador; se refresca sola cada 15 s.
